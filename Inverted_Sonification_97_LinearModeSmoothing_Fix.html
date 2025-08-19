@@ -1,0 +1,1579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inverted Sonification (Audio to Image)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Orbitron', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #121212;
+            color: #e0e0e0;
+            display: flex; 
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start; 
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        #main-wrapper {
+            width: 100%;
+            max-width: 1200px; 
+            padding: 10px;
+            box-sizing: border-box;
+        }
+        #app-container {
+            display: grid;
+            grid-template-areas:
+                "left main                 right"
+                "left audio-player        right"
+                "left global-action-buttons right"
+                "left instructions         right"
+                "left bottom               right";
+            grid-template-rows: 1fr auto auto auto auto; 
+            grid-template-columns: 200px 1fr 200px; 
+            gap: 10px; 
+            align-items: center;
+            height: 95vh;
+            max-height: 900px;
+            margin: 0 auto;
+            padding-top: 15px; 
+            position: relative;
+        }
+        #render-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(0,0,0,0.8);
+            z-index: 100;
+            display: none; /* Initially hidden */
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #00aaff;
+            font-size: 24px;
+            text-align: center;
+        }
+        #render-status { font-weight: bold; }
+        #render-progress { margin-top: 15px; font-size: 18px; color: #e0e0e0; }
+        .rendering-active { pointer-events: none; opacity: 0.5; }
+
+        .bottom-controls {
+            grid-area: bottom;
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            background-color: #1e1e1e;
+            padding: 5px 20px; 
+            border-radius: 10px;
+            border: 1px solid #333;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .controls-column {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            align-items: center;
+            background-color: #1e1e1e;
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid #333;
+            height: 100%;
+            box-sizing: border-box;
+            justify-content: space-evenly;
+        }
+        #left-controls { grid-area: left; grid-row: 1 / span 6; }
+        #right-controls { grid-area: right; grid-row: 1 / span 6; }
+
+        #global-action-buttons {
+            grid-area: global-action-buttons; 
+            display: flex;
+            justify-content: center; 
+            gap: 10px; 
+            flex-wrap: wrap; 
+            background-color: #1e1e1e; 
+            padding: 10px 15px;
+            border-radius: 10px;
+            border: 1px solid #333;
+        }
+        #global-action-buttons button,
+        #global-action-buttons .file-input-button {
+            padding: 8px 12px; font-size: 14px; width: auto; min-width: 80px;  
+            box-sizing: border-box; flex-shrink: 0; 
+        }
+
+        .control-group {
+             display: flex; flex-direction: column; align-items: center; gap: 5px;
+        }
+        label { 
+            font-size: 15px; margin-bottom: 5px; color: #ccc;
+            font-weight: bold; font-style: italic;
+        }
+        button, select, .file-input-button {
+            padding: 10px 15px; font-size: 16px; cursor: pointer; border: 2px solid #00aaff; 
+            background-color: transparent; color: #00aaff; border-radius: 5px; 
+            transition: all 0.2s; width: 160px; box-sizing: border-box;
+            text-align: center; font-weight: bold; font-style: italic;
+            font-family: 'Orbitron', sans-serif;
+        }
+        button:hover, select:hover, .file-input-button:hover { background-color: #00aaff; color: #121212; }
+        button:disabled {
+            cursor: not-allowed;
+            border-color: #555;
+            color: #555;
+        }
+        button:disabled:hover {
+            background-color: transparent;
+        }
+        
+        #previewContainer {
+            grid-area: main; position: relative; width: 100%;
+            height: 100%;
+            background-color: #000;
+            border: 2px solid #444; overflow: hidden;
+            cursor: default;
+        }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        
+        audio { 
+            grid-area: audio-player;
+            width: 100%;
+            box-sizing: border-box;
+            display: none;
+            margin-top: -2px; 
+        }
+        audio::-webkit-media-controls-panel {
+            background-color: rgba(30, 30, 30, 0.9);
+            border-radius: 0 0 10px 10px;
+        }
+
+        #instructions-display {
+            grid-area: instructions; text-align: center; color: #aaa;
+            font-size: 14px; padding: 5px 0; margin-top: -10px; 
+        }
+        
+        input[type="range"] {
+            -webkit-appearance: none; appearance: none;
+            width: 160px; height: 8px;
+            background: #444; border-radius: 5px;
+            cursor: pointer; outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; appearance: none;
+            width: 18px; height: 18px; border-radius: 50%;
+            background: #00aaff; border: 2px solid #121212;
+            cursor: pointer; margin-top: -5px;
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 14px; height: 14px; border-radius: 50%;
+            background: #00aaff; border: 2px solid #121212;
+            cursor: pointer;
+        }
+        input[type="number"] {
+            width: 70px; background-color: #333; color: #e0e0e0; border: 1px solid #555;
+            border-radius: 4px; text-align: center; font-family: 'Orbitron', sans-serif;
+            margin-top: 5px;
+        }
+        .resolution-group { display: flex; flex-direction: column; align-items: center; }
+        .resolution-inputs { display: flex; gap: 10px; justify-content: center; align-items: center; }
+        
+        .slider-color-setter { --thumb-color: #00aaff; }
+        .slider-color-setter::-webkit-slider-thumb { background: var(--thumb-color); }
+        .slider-color-setter::-moz-range-thumb { background: var(--thumb-color); }
+        
+        #scanSpeedSlider { --thumb-color: #ffaa00; }
+        #ampToBrightnessSlider, #ampToSaturationSlider { --thumb-color: #ffffff; }
+        #volumeSlider { --thumb-color: #00aaff; }
+        #frequencyShiftSlider { --thumb-color: #44ff88; }
+        #frequencySqueezeSlider { --thumb-color: #88aaff; }
+        #highPassFrequencySlider { --thumb-color: #99ffaa; }
+        #lowPassFrequencySlider { --thumb-color: #008844; }
+        #depthSlider { --thumb-color: #ff44ff; }
+        #depthIllusionSlider { --thumb-color: #44ffff; }
+        #redSaturationSlider { --thumb-color: #ff4444; }
+        #greenSaturationSlider { --thumb-color: #44ff44; }
+        #blueSaturationSlider { --thumb-color: #6666ff; }
+        #contrastSlider { --thumb-color: #ff00ff; }
+        #brightnessSlider { --thumb-color: #ffff88; }
+        #hueSlider::-webkit-slider-runnable-track { background: linear-gradient(to right, red, yellow, green, cyan, blue, magenta, red); }
+        #hueSlider::-moz-range-track { background: linear-gradient(to right, red, yellow, green, cyan, blue, magenta, red); }
+        #hueSlider { --thumb-color: #ffffff; }
+        #mirrorXCheckbox { --thumb-color: #cccccc; }
+        #radialCheckbox { --thumb-color: #ff55aa; }
+        #seamlessAngleSlider { --thumb-color: #ffaaff; }
+        #falloffSlider { --thumb-color: #ffddff; }
+
+        /* Fullscreen-specific styles */
+        body.fullscreen-active #left-controls,
+        body.fullscreen-active #right-controls,
+        body.fullscreen-active #global-action-buttons,
+        body.fullscreen-active #instructions-display,
+        body.fullscreen-active #mediaElement,
+        body.fullscreen-active .bottom-controls {
+            display: none;
+        }
+
+        body.fullscreen-active #main-wrapper {
+            padding: 0;
+            max-width: 100%;
+        }
+        body.fullscreen-active #app-container {
+            grid-template-areas: "main main main";
+            grid-template-rows: 1fr;
+            grid-template-columns: 1fr;
+            height: 100vh;
+            max-height: 100vh;
+            padding: 0;
+            gap: 0;
+        }
+        body.fullscreen-active #previewContainer {
+            border: none;
+        }
+
+    </style>
+</head>
+<body>
+    <div id="main-wrapper">
+        <div id="app-container">
+            <div id="render-overlay">
+                <div id="render-status">Initializing...</div>
+                <div id="render-progress"></div>
+            </div>
+            <div id="left-controls" class="controls-column"></div>
+            <div id="previewContainer">
+                <canvas id="previewCanvas"></canvas>
+            </div>
+            <audio id="mediaElement" controls loop crossorigin="anonymous"></audio>
+            <div id="global-action-buttons">
+                <button id="fileInputButton" class="file-input-button">Load Audio</button>
+                <input type="file" id="mediaFileInput" accept="audio/*" style="display: none;">
+                <button id="fullscreenButton">Fullscreen</button>
+                <button id="selectRenderFolderButton">Select Folder</button>
+                <button id="renderVideoButton" disabled>Render Video</button>
+                <button id="clearButton">Clear</button>
+            </div>
+            <div id="instructions-display"></div> 
+            <div id="right-controls" class="controls-column"></div>
+            <div class="bottom-controls"></div>
+        </div>
+    </div>
+    <script>
+        // --- Populate Control Panels ---
+        document.getElementById('left-controls').innerHTML = `
+            <div class="control-group">
+                <label for="scanSpeedSlider">Scan Speed</label>
+                <input type="range" id="scanSpeedSlider" class="slider-color-setter" min="1" max="50" value="2" step="1">
+                <input type="number" id="scanSpeedMaxInput" value="50" style="width: 80px;" title="Set max scan speed">
+            </div>
+            <div class="control-group">
+                <label for="pixelWidthSlider">Pixel Width</label>
+                <input type="range" id="pixelWidthSlider" class="slider-color-setter" min="1" max="50" value="1" step="1">
+                <input type="number" id="pixelWidthMaxInput" value="50" style="width: 80px;" title="Set max pixel width">
+            </div>
+            <div class="control-group resolution-group">
+                <label>Output Resolution</label>
+                <div class="resolution-inputs">
+                    <input type="number" id="outputWidthInput" value="400">
+                    <span>x</span>
+                    <input type="number" id="outputHeightInput" value="400">
+                </div>
+                <button id="applyResolutionButton" style="width: 120px; margin-top: 10px; font-size: 14px; padding: 5px 10px;">Apply</button>
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="movingWindowCheckbox" style="transform: scale(1.2);">
+                 <label for="movingWindowCheckbox">Moving Window</label>
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="threeDCheckbox" style="transform: scale(1.2);">
+                 <label for="threeDCheckbox">Iridescence</label>
+            </div>
+            <div class="control-group">
+                <label for="depthSlider">Effect Strength</label>
+                <input type="range" id="depthSlider" class="slider-color-setter" min="0" max="2" value="0.75" step="0.05">
+            </div>
+             <div class="control-group">
+                 <input type="checkbox" id="depthIllusionCheckbox" style="transform: scale(1.2);">
+                 <label for="depthIllusionCheckbox">Depth Illusion</label>
+            </div>
+            <div class="control-group">
+                <label for="depthIllusionSlider">Depth Amount</label>
+                <input type="range" id="depthIllusionSlider" class="slider-color-setter" min="0" max="400" value="10" step="1">
+            </div>
+        `;
+         document.getElementById('right-controls').innerHTML = `
+            <div class="control-group">
+                <label for="volumeSlider">Monitor Vol</label>
+                <input type="range" id="volumeSlider" class="slider-color-setter" min="0" max="1" value="0.5" step="0.01">
+            </div>
+            <div class="control-group">
+                <label for="highPassFrequencySlider">High Pass</label>
+                <input type="range" id="highPassFrequencySlider" class="slider-color-setter" min="20" max="10000" value="20" step="10">
+            </div>
+            <div class="control-group">
+                <label for="lowPassFrequencySlider">Low Pass</label>
+                <input type="range" id="lowPassFrequencySlider" class="slider-color-setter" min="100" max="20000" value="20000" step="10">
+            </div>
+            <div class="control-group">
+                <label for="frequencyShiftSlider">Freq Shift (Visual)</label>
+                <input type="range" id="frequencyShiftSlider" class="slider-color-setter" min="-2000" max="2000" value="0" step="1">
+            </div>
+            <div class="control-group">
+                <label for="frequencySqueezeSlider">Freq Squeeze (Vertical)</label>
+                <input type="range" id="frequencySqueezeSlider" class="slider-color-setter" min="1" max="5" value="1" step="0.01">
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="mirrorXCheckbox" style="transform: scale(1.2);">
+                 <label for="mirrorXCheckbox">Mirror X</label>
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="sphericalCheckbox" style="transform: scale(1.2);">
+                 <label for="sphericalCheckbox">Spherical</label>
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="radialCheckbox" style="transform: scale(1.2);">
+                 <label for="radialCheckbox">RADIAL</label>
+            </div>
+            <div id="seamlessAngleControlGroup" class="control-group" style="display: none;">
+                <label for="seamlessAngleSlider">Seamless Angle</label>
+                <input type="range" id="seamlessAngleSlider" class="slider-color-setter" min="0" max="180" value="45" step="1">
+            </div>
+        `;
+        document.querySelector('.bottom-controls').innerHTML = `
+            <div class="control-group">
+                <label for="ampToBrightnessSlider">AMP to Brightness</label>
+                <input type="range" id="ampToBrightnessSlider" class="slider-color-setter" min="0" max="2" value="1.0" step="0.01" style="width: 100%;">
+            </div>
+            <div class="control-group">
+                <label for="hueSlider">Image Hue</label>
+                <input type="range" id="hueSlider" class="slider-color-setter" min="0" max="360" value="0" step="1">
+            </div>
+            <div class="control-group">
+                <label for="ampToSaturationSlider">AMP to Saturation</label>
+                <input type="range" id="ampToSaturationSlider" class="slider-color-setter" min="0" max="2" value="1.0" step="0.01" style="width: 100%;">
+            </div>
+            <div style="display: flex; gap: 10px; width: 100%; justify-content: space-evenly; flex-wrap: wrap; margin-top: 10px;">
+                <div class="control-group" style="width: calc(33% - 10px); min-width: 80px;">
+                    <label for="redSaturationSlider" style="color: #FF5555;">Red</label>
+                    <input type="range" id="redSaturationSlider" class="slider-color-setter" min="0" max="3" value="1" step="0.01" style="width: 100%;">
+                </div>
+                <div class="control-group" style="width: calc(33% - 10px); min-width: 80px;">
+                    <label for="greenSaturationSlider" style="color: #55FF55;">Green</label>
+                    <input type="range" id="greenSaturationSlider" class="slider-color-setter" min="0" max="3" value="1" step="0.01" style="width: 100%;">
+                </div>
+                <div class="control-group" style="width: calc(33% - 10px); min-width: 80px;">
+                    <label for="blueSaturationSlider" style="color: #7777FF;">Blue</label>
+                    <input type="range" id="blueSaturationSlider" class="slider-color-setter" min="0" max="3" value="1" step="0.01" style="width: 100%;">
+                </div>
+            </div>
+             <div class="control-group">
+                <label for="contrastSlider">Image Contrast</label>
+                <input type="range" id="contrastSlider" class="slider-color-setter" min="0" max="300" value="100" step="1">
+            </div>
+            <div class="control-group">
+                <label for="brightnessSlider">Image Brightness</label>
+                <input type="range" id="brightnessSlider" class="slider-color-setter" min="0" max="300" value="100" step="1">
+            </div>
+            <div class="control-group">
+                 <input type="checkbox" id="invertCheckbox" style="transform: scale(1.2);">
+                 <label for="invertCheckbox">Invert Image</label>
+            </div>`;
+        
+        const fullScript = `
+        // DOM Elements
+        const mediaFileInput = document.getElementById('mediaFileInput');
+        const scanSpeedSlider = document.getElementById('scanSpeedSlider');
+        const scanSpeedMaxInput = document.getElementById('scanSpeedMaxInput');
+        const ampToBrightnessSlider = document.getElementById('ampToBrightnessSlider'); 
+        const ampToSaturationSlider = document.getElementById('ampToSaturationSlider'); 
+        const pixelWidthSlider = document.getElementById('pixelWidthSlider');
+        const pixelWidthMaxInput = document.getElementById('pixelWidthMaxInput');
+        const frequencyShiftSlider = document.getElementById('frequencyShiftSlider');
+        const frequencySqueezeSlider = document.getElementById('frequencySqueezeSlider');
+        const highPassFrequencySlider = document.getElementById('highPassFrequencySlider');
+        const lowPassFrequencySlider = document.getElementById('lowPassFrequencySlider');
+        const volumeSlider = document.getElementById('volumeSlider');
+        const hueSlider = document.getElementById('hueSlider');
+        const redSaturationSlider = document.getElementById('redSaturationSlider'); 
+        const greenSaturationSlider = document.getElementById('greenSaturationSlider'); 
+        const blueSaturationSlider = document.getElementById('blueSaturationSlider'); 
+        const contrastSlider = document.getElementById('contrastSlider');
+        const brightnessSlider = document.getElementById('brightnessSlider');
+        const invertCheckbox = document.getElementById('invertCheckbox');
+        const movingWindowCheckbox = document.getElementById('movingWindowCheckbox');
+        const threeDCheckbox = document.getElementById('threeDCheckbox');
+        const depthSlider = document.getElementById('depthSlider');
+        const depthIllusionCheckbox = document.getElementById('depthIllusionCheckbox');
+        const depthIllusionSlider = document.getElementById('depthIllusionSlider');
+        const mirrorXCheckbox = document.getElementById('mirrorXCheckbox');
+        const sphericalCheckbox = document.getElementById('sphericalCheckbox');
+        const radialCheckbox = document.getElementById('radialCheckbox');
+        const seamlessAngleSlider = document.getElementById('seamlessAngleSlider');
+        const seamlessAngleControlGroup = document.getElementById('seamlessAngleControlGroup');
+        const mediaElement = document.getElementById('mediaElement');
+        const previewContainer = document.getElementById('previewContainer');
+        const previewCanvas = document.getElementById('previewCanvas');
+        const previewCtx = previewCanvas.getContext('2d');
+        const instructionsDisplay = document.getElementById('instructions-display'); 
+        const selectRenderFolderButton = document.getElementById('selectRenderFolderButton');
+        const renderVideoButton = document.getElementById('renderVideoButton');
+        const outputWidthInput = document.getElementById('outputWidthInput');
+        const outputHeightInput = document.getElementById('outputHeightInput');
+        const applyResolutionButton = document.getElementById('applyResolutionButton');
+        const renderOverlay = document.getElementById('render-overlay');
+        const renderStatus = document.getElementById('render-status');
+        const renderProgress = document.getElementById('render-progress');
+        
+        // App State
+        let audioContext, audioSource;
+        let animationFrameId = null;
+        let isDrawing = false;
+        let isMovingWindow = false;
+        let isThreeDMode = false;
+        let isSphericalMode = false;
+        let isRadialMode = false;
+        let isRendering = false;
+        let scanX = 0;
+        let mediaFileUrl = null;
+        let currentAudioFile = null; 
+        let isShaderDirty = true;
+        let prevFrequencyData = null;
+        let renderDirectoryHandle = null;
+
+        // Audio Nodes
+        let analyser, frequencyData, masterVolumeNode, mediaStreamDestination;
+        let highPassFilter, lowPassFilter;
+        
+        // --- Canvas Architecture ---
+        const outputCanvas = document.createElement('canvas');
+        const outputCtx = outputCanvas.getContext('2d');
+        const depthCanvas = document.createElement('canvas');
+        const depthCtx = depthCanvas.getContext('2d');
+        
+        const linearCanvas = document.createElement('canvas');
+        const linearCtx = linearCanvas.getContext('2d');
+        const linearDepthCanvas = document.createElement('canvas');
+        const linearDepthCtx = linearDepthCanvas.getContext('2d');
+        
+        const columnCanvas = document.createElement('canvas');
+        const columnCtx = columnCanvas.getContext('2d');
+        const preMirrorCanvas = document.createElement('canvas');
+        const preMirrorCtx = preMirrorCanvas.getContext('2d');
+        const finalImageCanvas = document.createElement('canvas');
+        const finalImageCtx = finalImageCanvas.getContext('2d', { willReadFrequently: true });
+        const smoothedDepthCanvas = document.createElement('canvas');
+        const smoothedDepthCtx = smoothedDepthCanvas.getContext('2d', { willReadFrequently: true });
+        const sliceCanvas = document.createElement('canvas');
+        const sliceCtx = sliceCanvas.getContext('2d');
+        const tempMaskCanvas = document.createElement('canvas');
+        const tempMaskCtx = tempMaskCanvas.getContext('2d');
+        const illusionCanvas = document.createElement('canvas');
+        const illusionCtx = illusionCanvas.getContext('2d');
+
+        // Constants
+        const MIN_RED_FREQ_BASE = 60, MAX_BLUE_FREQ_BASE = 5000;
+        
+        instructionsDisplay.innerHTML = \`Load an audio file. Use player controls or try Iridescence mode. <br> Keybinds: Arrow Keys (Brightness/Saturation), WASD (Speed/Width), Space (Play/Pause).\`;
+
+        function applyResolution() {
+            const width = parseInt(outputWidthInput.value, 10);
+            const height = parseInt(outputHeightInput.value, 10);
+            if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
+                alert("Please enter valid width and height.");
+                return;
+            }
+            [outputCanvas, depthCanvas, linearCanvas, linearDepthCanvas, columnCanvas, finalImageCanvas, smoothedDepthCanvas, sliceCanvas, tempMaskCanvas, preMirrorCanvas, illusionCanvas].forEach(c => {
+                c.width = width;
+                c.height = height;
+            });
+            clearCanvas();
+        }
+
+        function updateSmoothedDepthMap() {
+            smoothedDepthCtx.clearRect(0, 0, smoothedDepthCanvas.width, smoothedDepthCanvas.height);
+            smoothedDepthCtx.filter = 'blur(1px)';
+            smoothedDepthCtx.drawImage(depthCanvas, 0, 0);
+            smoothedDepthCtx.filter = 'blur(8px)';
+            smoothedDepthCtx.drawImage(smoothedDepthCanvas, 0, 0);
+            smoothedDepthCtx.filter = 'blur(6px)';
+            smoothedDepthCtx.drawImage(smoothedDepthCanvas, 0, 0);
+            smoothedDepthCtx.filter = 'none';
+        }
+        
+        function renderLoop() {
+            if (isDrawing && analyser) {
+                analyser.getByteFrequencyData(frequencyData);
+                drawNextFrame();
+            }
+
+            if (!document.fullscreenElement && (previewCanvas.width !== previewCanvas.clientWidth || previewCanvas.height !== previewCanvas.clientHeight)) {
+                previewCanvas.width = previewCanvas.clientWidth;
+                previewCanvas.height = previewCanvas.clientHeight;
+                preMirrorCanvas.width = previewCanvas.width;
+                preMirrorCanvas.height = previewCanvas.height;
+                isShaderDirty = true;
+            }
+
+            if (isShaderDirty) {
+                if (threeDCheckbox.checked || depthIllusionCheckbox.checked) {
+                    updateSmoothedDepthMap();
+                }
+            }
+            
+            let sourceForEffects = outputCanvas;
+            
+            if (threeDCheckbox.checked) {
+                renderTopographicView(); 
+                sourceForEffects = finalImageCanvas;
+            }
+            
+            let sourceForFinalProcessing;
+            if (depthIllusionCheckbox.checked) {
+                drawParallaxLayers(illusionCtx, illusionCanvas.width, illusionCanvas.height, sourceForEffects, smoothedDepthCanvas);
+                sourceForFinalProcessing = illusionCanvas;
+            } else {
+                sourceForFinalProcessing = sourceForEffects;
+            }
+            
+            preMirrorCtx.clearRect(0, 0, preMirrorCanvas.width, preMirrorCanvas.height);
+             
+            if (!threeDCheckbox.checked) {
+                const ampBrightness = ampToBrightnessSlider.value;
+                const ampSaturation = ampToSaturationSlider.value;
+                preMirrorCtx.filter = \`brightness(\${ampBrightness}) saturate(\${ampSaturation})\`;
+            }
+            
+            preMirrorCtx.drawImage(sourceForFinalProcessing, 0, 0, preMirrorCanvas.width, preMirrorCanvas.height);
+            preMirrorCtx.filter = 'none';
+            
+            if (!isRendering) {
+                renderFinalView(previewCtx, previewCanvas.width, previewCanvas.height, preMirrorCanvas);
+            }
+
+            isShaderDirty = false;
+
+            if (isDrawing) {
+                animationFrameId = requestAnimationFrame(renderLoop);
+            } else {
+                animationFrameId = null;
+            }
+        }
+
+
+        function renderFinalView(ctx, w, h, sourceCanvas, shouldClear = true) {
+            const invertValue = invertCheckbox.checked ? '1' : '0';
+
+            if (shouldClear) {
+                ctx.clearRect(0, 0, w, h);
+            }
+            ctx.imageSmoothingEnabled = false;
+
+            // --- FIX: Restore a subtle hardcoded blur to smooth the final image ---
+            ctx.filter = \`blur(0.5px) invert(\${invertValue}) brightness(\${brightnessSlider.value}%) contrast(\${contrastSlider.value}%) hue-rotate(\${hueSlider.value}deg)\`;
+            
+            if (mirrorXCheckbox.checked && !isRadialMode && !isSphericalMode) {
+                const centerX = w / 2;
+                if (isMovingWindow) {
+                    const sourceCenterX = Math.floor(sourceCanvas.width / 2);
+                    const sourceHalfWidth = sourceCanvas.width - sourceCenterX;
+                    ctx.drawImage(sourceCanvas, sourceCenterX, 0, sourceHalfWidth, sourceCanvas.height, centerX, 0, centerX, h);
+                    ctx.save();
+                    ctx.scale(-1, 1);
+                    ctx.drawImage(sourceCanvas, sourceCenterX, 0, sourceHalfWidth, sourceCanvas.height, -centerX, 0, centerX, h);
+                    ctx.restore();
+                } else {
+                    const sourceCenterX = Math.floor(sourceCanvas.width / 2);
+                    ctx.drawImage(sourceCanvas, 0, 0, sourceCenterX, sourceCanvas.height, 0, 0, centerX, h);
+                    ctx.save();
+                    ctx.scale(-1, 1);
+                    ctx.drawImage(sourceCanvas, 0, 0, sourceCenterX, sourceCanvas.height, -w, 0, centerX, h);
+                    ctx.restore();
+                }
+            } else {
+                ctx.drawImage(sourceCanvas, 0, 0, w, h);
+            }
+
+            ctx.filter = 'none';
+        }
+        
+        function drawParallaxLayers(targetCtx, width, height, colorSource, depthSource) { 
+            const numLayers = 10;
+            const depthAmount = parseFloat(depthIllusionSlider.value);
+            const sourceDepthData = depthSource.getContext('2d').getImageData(0, 0, depthSource.width, depthSource.height).data;
+
+            let baseParallaxX = 0;
+            let baseParallaxY = 0;
+
+            if (!isRadialMode && !isSphericalMode && !isMovingWindow) {
+                if(outputCanvas.width > 0) {
+                    const viewpointFactor = (0.5 - scanX / outputCanvas.width) * 2.0;
+                    baseParallaxX = viewpointFactor * depthAmount;
+                }
+            }
+            
+            if (!isFinite(baseParallaxX)) baseParallaxX = 0;
+            if (!isFinite(baseParallaxY)) baseParallaxY = 0;
+
+            targetCtx.clearRect(0, 0, width, height);
+
+            for (let i = 0; i < numLayers; i++) {
+                const layerDepthFactor = i / (numLayers - 1);
+                const depthThreshold = layerDepthFactor * 255;
+
+                tempMaskCtx.clearRect(0, 0, tempMaskCanvas.width, tempMaskCanvas.height);
+                const maskImageData = tempMaskCtx.createImageData(tempMaskCanvas.width, tempMaskCanvas.height);
+                for (let p = 0; p < sourceDepthData.length; p += 4) {
+                    if (sourceDepthData[p] >= depthThreshold) { maskImageData.data[p + 3] = 255; }
+                }
+                tempMaskCtx.putImageData(maskImageData, 0, 0);
+                
+                sliceCtx.clearRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+                sliceCtx.drawImage(colorSource, 0, 0); 
+                sliceCtx.globalCompositeOperation = 'destination-in';
+                sliceCtx.drawImage(tempMaskCanvas, 0, 0);
+                sliceCtx.globalCompositeOperation = 'source-over'; 
+
+                const parallaxX = baseParallaxX * (layerDepthFactor - 0.5);
+                const parallaxY = baseParallaxY * (layerDepthFactor - 0.5);
+                const scale = 1.0 + (depthAmount / (width * 2));
+
+                if (!isFinite(parallaxX) || !isFinite(parallaxY) || !isFinite(scale)) continue;
+
+                const scaledWidth = width * scale;
+                const scaledHeight = height * scale;
+                const drawX = (width - scaledWidth) / 2 + parallaxX;
+                const drawY = (height - scaledHeight) / 2 + parallaxY;
+                
+                if (!isFinite(drawX) || !isFinite(drawY) || !isFinite(scaledWidth) || !isFinite(scaledHeight)) continue;
+                
+                targetCtx.drawImage(sliceCanvas, drawX, drawY, scaledWidth, scaledHeight);
+            }
+        }
+        
+        function renderTopographicView() {
+            finalImageCtx.clearRect(0, 0, finalImageCanvas.width, finalImageCanvas.height);
+            
+            const ampBrightness = ampToBrightnessSlider.value;
+            const ampSaturation = ampToSaturationSlider.value;
+            finalImageCtx.filter = \`brightness(\${ampBrightness}) saturate(\${ampSaturation})\`;
+            finalImageCtx.drawImage(outputCanvas, 0, 0);
+            finalImageCtx.filter = 'none';
+
+            const colorImageData = finalImageCtx.getImageData(0, 0, finalImageCanvas.width, finalImageCanvas.height);
+            const colorData = colorImageData.data;
+            
+            const depthData = smoothedDepthCtx.getImageData(0, 0, smoothedDepthCanvas.width, smoothedDepthCanvas.height).data;
+            
+            const effectStrength = parseFloat(depthSlider.value);
+            for (let i = 0; i < colorData.length; i += 4) {
+                let filmThickness = depthData[i] / 255.0;
+                filmThickness = Math.pow(filmThickness, 0.5); 
+
+                const iridescenceR = Math.sin(filmThickness * 25.0 + 1.5) * 127 * filmThickness;
+                const iridescenceG = Math.sin(filmThickness * 25.0 + 3.0) * 127 * filmThickness;
+                const iridescenceB = Math.sin(filmThickness * 25.0 + 0.0) * 127 * filmThickness;
+                colorData[i]   = Math.max(0, Math.min(255, colorData[i]   + iridescenceR * effectStrength));
+                colorData[i+1] = Math.max(0, Math.min(255, colorData[i+1] + iridescenceG * effectStrength));
+                colorData[i+2] = Math.max(0, Math.min(255, colorData[i+2] + iridescenceB * effectStrength));
+            }
+            finalImageCtx.putImageData(colorImageData, 0, 0);
+        }
+
+        function drawNextFrame() {
+            if (prevFrequencyData && isDrawing) {
+                prevFrequencyData.set(frequencyData);
+            }
+            
+            drawLinearFrame();
+
+            if (isSphericalMode) {
+                drawSphericalFrame();
+            } else if (isRadialMode) {
+                blendSeam(linearCtx);
+                blendSeam(linearDepthCtx);
+                drawRadialFrame();
+            } else {
+                outputCtx.drawImage(linearCanvas, 0, 0);
+                depthCtx.drawImage(linearDepthCanvas, 0, 0);
+            }
+            
+            isShaderDirty = true;
+        }
+
+        function drawSphericalFrame() {
+            const sourceWidth = linearCanvas.width;
+            const sourceHeight = linearCanvas.height;
+            const destWidth = outputCanvas.width;
+            const destHeight = outputCanvas.height;
+            const centerX = destWidth / 2;
+            const centerY = destHeight / 2;
+
+            const sourceColorData = linearCtx.getImageData(0, 0, sourceWidth, sourceHeight).data;
+            const sourceDepthData = linearDepthCtx.getImageData(0, 0, sourceWidth, sourceHeight).data;
+
+            const destColorImageData = outputCtx.createImageData(destWidth, destHeight);
+            const destDepthImageData = depthCtx.createImageData(destWidth, destHeight);
+            const destColorPixels = destColorImageData.data;
+            const destDepthPixels = destDepthImageData.data;
+            
+            const maxRadius = Math.min(centerX, centerY);
+
+            for (let y = 0; y < destHeight; y++) {
+                for (let x = 0; x < destWidth; x++) {
+                    const dx = x - centerX;
+                    const dy = y - centerY;
+                    const radius = Math.sqrt(dx * dx + dy * dy);
+
+                    if (radius > maxRadius) continue;
+
+                    const nx = dx / maxRadius;
+                    const ny = dy / maxRadius;
+                    
+                    const nz = Math.sqrt(1.0 - nx * nx - ny * ny);
+
+                    const lat = Math.acos(ny); 
+                    const lon = Math.atan2(nz, nx);
+                    
+                    let sourceX; 
+                    if (mirrorXCheckbox.checked) {
+                        const sourceCenterX = sourceWidth / 2;
+                        const distFromEquator = Math.abs(lat - (Math.PI / 2));
+                        const normalizedDist = distFromEquator / (Math.PI / 2); // 0 at equator, 1 at poles
+
+                        if (isMovingWindow) {
+                            sourceX = sourceCenterX + (sourceCenterX * normalizedDist);
+                        } else {
+                            sourceX = sourceCenterX + (sourceCenterX * normalizedDist);
+                        }
+                    } else {
+                        if (isMovingWindow) {
+                            sourceX = (1.0 - (lat / Math.PI)) * sourceWidth;
+                        } else {
+                            sourceX = (lat / Math.PI) * sourceWidth;
+                        }
+                    }
+
+                    let sourceY = (lon / Math.PI) * sourceHeight;
+                    
+                    const destIndex = (y * destWidth + x) * 4;
+
+                    const colorPixel = getInterpolatedPixel(sourceColorData, sourceWidth, sourceHeight, sourceX, sourceY);
+                    destColorPixels[destIndex]   = colorPixel[0];
+                    destColorPixels[destIndex+1] = colorPixel[1];
+                    destColorPixels[destIndex+2] = colorPixel[2];
+                    destColorPixels[destIndex+3] = 255;
+
+                    const depthPixel = getInterpolatedPixel(sourceDepthData, sourceWidth, sourceHeight, sourceX, sourceY);
+                    destDepthPixels[destIndex]   = depthPixel[0];
+                    destDepthPixels[destIndex+1] = depthPixel[1];
+                    destDepthPixels[destIndex+2] = depthPixel[2];
+                    destDepthPixels[destIndex+3] = 255;
+                }
+            }
+            outputCtx.putImageData(destColorImageData, 0, 0);
+            depthCtx.putImageData(destDepthImageData, 0, 0);
+        }
+
+        function drawRadialFrame() {
+            const sourceWidth = linearCanvas.width;
+            const sourceHeight = linearCanvas.height;
+            const destWidth = outputCanvas.width;
+            const destHeight = outputCanvas.height;
+            const centerX = destWidth / 2;
+            const centerY = destHeight / 2;
+
+            const sourceColorData = linearCtx.getImageData(0, 0, sourceWidth, sourceHeight).data;
+            const sourceDepthData = linearDepthCtx.getImageData(0, 0, sourceWidth, sourceHeight).data;
+
+            const destColorImageData = outputCtx.createImageData(destWidth, destHeight);
+            const destDepthImageData = depthCtx.createImageData(destWidth, destHeight);
+            const destColorPixels = destColorImageData.data;
+            const destDepthPixels = destDepthImageData.data;
+
+            const maxRadius = Math.sqrt(centerX * centerX + centerY * centerY);
+
+            for (let y = 0; y < destHeight; y++) {
+                for (let x = 0; x < destWidth; x++) {
+                    const dx = x - centerX;
+                    const dy = y - centerY;
+                    
+                    const radius = Math.sqrt(dx*dx + dy*dy);
+                    let angle = Math.atan2(dy, dx);
+                    
+                    let sourceX;
+                    if (isMovingWindow) {
+                        sourceX = (1.0 - (radius / maxRadius)) * sourceWidth;
+                    } else {
+                        sourceX = (radius / maxRadius) * sourceWidth;
+                    }
+                    
+                    let sourceY = (((angle + Math.PI) / (2 * Math.PI)) * sourceHeight) % sourceHeight;
+                    
+                    const destIndex = (y * destWidth + x) * 4;
+
+                    const colorPixel = getInterpolatedPixel(sourceColorData, sourceWidth, sourceHeight, sourceX, sourceY);
+                    destColorPixels[destIndex]   = colorPixel[0];
+                    destColorPixels[destIndex+1] = colorPixel[1];
+                    destColorPixels[destIndex+2] = colorPixel[2];
+                    destColorPixels[destIndex+3] = 255;
+
+                    const depthPixel = getInterpolatedPixel(sourceDepthData, sourceWidth, sourceHeight, sourceX, sourceY);
+                    destDepthPixels[destIndex]   = depthPixel[0];
+                    destDepthPixels[destIndex+1] = depthPixel[1];
+                    destDepthPixels[destIndex+2] = depthPixel[2];
+                    destDepthPixels[destIndex+3] = 255;
+                }
+            }
+            outputCtx.putImageData(destColorImageData, 0, 0);
+            depthCtx.putImageData(destDepthImageData, 0, 0);
+        }
+        
+        function getInterpolatedPixel(data, width, height, x, y) {
+            const x1 = Math.floor(x);
+            const y1 = Math.floor(y);
+            const x2 = Math.min(x1 + 1, width - 1);
+            const y2 = (y1 + 1) % height; 
+            
+            const xRatio = x - x1;
+            const yRatio = y - y1;
+
+            const i11 = (y1 * width + x1) * 4;
+            const i12 = (y2 * width + x1) * 4;
+            const i21 = (y1 * width + x2) * 4;
+            const i22 = (y2 * width + x2) * 4;
+
+            const r1 = lerp(data[i11], data[i21], xRatio);
+            const r2 = lerp(data[i12], data[i22], xRatio);
+            const r = lerp(r1, r2, yRatio);
+
+            const g1 = lerp(data[i11+1], data[i21+1], xRatio);
+            const g2 = lerp(data[i12+1], data[i22+1], xRatio);
+            const g = lerp(g1, g2, yRatio);
+
+            const b1 = lerp(data[i11+2], data[i21+2], xRatio);
+            const b2 = lerp(data[i12+2], data[i22+2], xRatio);
+            const b = lerp(b1, b2, yRatio);
+            
+            return [r, g, b];
+        }
+
+        function blendSeam(ctx) {
+            const width = ctx.canvas.width;
+            const height = ctx.canvas.height;
+            const blendAngle = parseFloat(seamlessAngleSlider.value);
+            const squeezeFactor = parseFloat(frequencySqueezeSlider.value);
+
+            const baseBlendHeight = (blendAngle / 360) * height * 0.5;
+            const blendHeight = Math.floor(baseBlendHeight / squeezeFactor);
+
+            if (blendHeight < 2) return;
+        
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+            const topOriginals = ctx.getImageData(0, 0, width, blendHeight).data;
+        
+            for (let y = 0; y < blendHeight; y++) {
+                const t = y / (blendHeight - 1);
+                const weight = 0.5 * (1.0 - t); // Linear falloff
+        
+                for (let x = 0; x < width; x++) {
+                    const topDestIndex = (y * width + x) * 4;
+                    const bottomSourceY = height - 1 - y;
+                    const bottomSourceIndex = (bottomSourceY * width + x) * 4;
+        
+                    const topR_orig = topOriginals[topDestIndex];
+                    const topG_orig = topOriginals[topDestIndex + 1];
+                    const topB_orig = topOriginals[topDestIndex + 2];
+        
+                    const bottomR = data[bottomSourceIndex];
+                    const bottomG = data[bottomSourceIndex + 1];
+                    const bottomB = data[bottomSourceIndex + 2];
+        
+                    data[topDestIndex]     = lerp(topR_orig, bottomR, weight);
+                    data[topDestIndex + 1] = lerp(topG_orig, bottomG, weight);
+                    data[topDestIndex + 2] = lerp(topB_orig, bottomB, weight);
+        
+                    const bottomDestIndex = bottomSourceIndex;
+                    data[bottomDestIndex]     = lerp(bottomR, topR_orig, weight);
+                    data[bottomDestIndex + 1] = lerp(bottomG, topG_orig, weight);
+                    data[bottomDestIndex + 2] = lerp(bottomB, topB_orig, weight);
+                }
+            }
+        
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        function drawLinearFrame() {
+            const scrollAmount = Math.round(parseFloat(scanSpeedSlider.value));
+            const pixelWidth = Math.max(1, parseInt(pixelWidthSlider.value, 10));
+            const width = linearCanvas.width;
+            const centerX = Math.floor(width / 2);
+
+            if (isMovingWindow) {
+                if (mirrorXCheckbox.checked) { // Symmetrical scrolling
+                    const halfShift = Math.ceil(scrollAmount / 2);
+                    const drawPos = centerX - Math.floor(pixelWidth / 2);
+                    linearCtx.drawImage(linearCanvas, centerX, 0, width - centerX, linearCanvas.height, centerX + halfShift, 0, width - centerX, linearCanvas.height);
+                    linearCtx.drawImage(linearCanvas, 0, 0, centerX, linearCanvas.height, 0 - halfShift, 0, centerX, linearCanvas.height);
+                    linearDepthCtx.drawImage(linearDepthCanvas, centerX, 0, width - centerX, linearDepthCanvas.height, centerX + halfShift, 0, width - centerX, linearDepthCanvas.height);
+                    linearDepthCtx.drawImage(linearDepthCanvas, 0, 0, centerX, linearDepthCanvas.height, 0 - halfShift, 0, centerX, linearDepthCanvas.height);
+                    drawAudioColumn(drawPos, pixelWidth);
+                } else { // Standard scrolling marquee
+                    linearCtx.drawImage(linearCanvas, -scrollAmount, 0);
+                    linearDepthCtx.drawImage(linearDepthCanvas, -scrollAmount, 0);
+                    drawAudioColumn(width - scrollAmount, scrollAmount);
+                }
+            } else { // Static fill
+                if (mirrorXCheckbox.checked) { // Symmetrical static fill
+                    const drawPosRight = centerX + scanX;
+                    const drawPosLeft = centerX - scanX - pixelWidth;
+                    if (drawPosRight < width) drawAudioColumn(drawPosRight, pixelWidth);
+                    if (drawPosLeft >= 0) drawAudioColumn(drawPosLeft, pixelWidth);
+                    scanX += scrollAmount;
+                    if (scanX >= centerX) scanX = 0;
+                } else { // Standard static fill
+                    drawAudioColumn(scanX, pixelWidth);
+                    scanX += scrollAmount;
+                    if (scanX >= width) scanX = 0;
+                }
+            }
+        }
+        
+        function drawAudioColumn(x, width) {
+            const height = linearCanvas.height;
+            const validWidth = Math.max(1, Math.floor(width));
+            if (validWidth === 0) return;
+            columnCanvas.width = validWidth;
+
+            const { colorData, depthData } = getColumnData_Smooth(validWidth, height);
+            
+            columnCtx.clearRect(0, 0, validWidth, height);
+            columnCtx.putImageData(colorData, 0, 0);
+            linearCtx.drawImage(columnCanvas, 0, 0, validWidth, height, x, 0, validWidth, height);
+            
+            columnCtx.clearRect(0, 0, validWidth, height);
+            columnCtx.putImageData(depthData, 0, 0);
+            linearDepthCtx.drawImage(columnCanvas, 0, 0, validWidth, height, x, 0, validWidth, height);
+        }
+        
+        function lerp(a, b, t) {
+            return a * (1 - t) + b * t;
+        }
+
+        function getColumnData_Smooth(width, height) {
+            const colorImageData = columnCtx.createImageData(width, height);
+            const depthImageData = columnCtx.createImageData(width, height);
+            const colorData = colorImageData.data;
+            const depthData = depthImageData.data;
+            
+            const rSat = parseFloat(redSaturationSlider.value);
+            const gSat = parseFloat(greenSaturationSlider.value);
+            const bSat = parseFloat(blueSaturationSlider.value);
+            const range = getFrequencyRange();
+            const sampleRate = audioContext.sampleRate;
+            const binCount = analyser.frequencyBinCount;
+            const freqPerBin = (sampleRate / 2) / binCount;
+
+            for (let y = 0; y < height; y++) {
+                const yRatio = y / (height - 1);
+                const freqPercent = 1 - yRatio;
+
+                for (let x = 0; x < width; x++) {
+                    const xRatio = width > 1 ? x / (width - 1) : 1.0;
+                    
+                    const energyR = getBilinearAmplitude(range.startFreq + (freqPercent * range.colorBandwidth), xRatio, freqPerBin);
+                    const energyG = getBilinearAmplitude(range.startFreq + range.colorBandwidth + (freqPercent * range.colorBandwidth), xRatio, freqPerBin);
+                    const energyB = getBilinearAmplitude(range.startFreq + (2 * range.colorBandwidth) + (freqPercent * range.colorBandwidth), xRatio, freqPerBin);
+
+                    const finalR = energyR * rSat;
+                    const finalG = energyG * gSat;
+                    const finalB = energyB * bSat;
+                    const finalLuminance = 0.299 * finalR + 0.587 * finalG + 0.114 * finalB;
+
+                    const i = (y * width + x) * 4;
+                    colorData[i]   = finalR;
+                    colorData[i+1] = finalG;
+                    colorData[i+2] = finalB;
+                    colorData[i+3] = 255;
+                    
+                    depthData[i]   = finalLuminance;
+                    depthData[i+1] = finalLuminance;
+                    depthData[i+2] = finalLuminance;
+                    depthData[i+3] = 255;
+                }
+            }
+            return { colorData: colorImageData, depthData: depthImageData };
+        }
+
+        function getBilinearAmplitude(freq, xRatio, freqPerBin) {
+            if (!analyser || freq < 0 || !prevFrequencyData) return 0;
+            
+            const targetBinFloat = freq / freqPerBin;
+            const bin1 = Math.floor(targetBinFloat);
+            const bin2 = bin1 + 1;
+            const yRatio = targetBinFloat - bin1;
+
+            const prev1 = prevFrequencyData[bin1] || 0;
+            const curr1 = frequencyData[bin1] || 0;
+            const prev2 = prevFrequencyData[bin2] || 0;
+            const curr2 = frequencyData[bin2] || 0;
+            
+            const interp1 = lerp(prev1, curr1, xRatio);
+            const interp2 = lerp(prev2, curr2, xRatio);
+
+            return lerp(interp1, interp2, yRatio);
+        }
+
+        function clearCanvas() {
+            scanX = 0;
+            const color = '#000';
+            [outputCtx, depthCtx, linearCtx, linearDepthCtx, preMirrorCtx, previewCtx, illusionCtx, finalImageCtx].forEach(ctx => {
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+            });
+            if(analyser) {
+                prevFrequencyData = new Uint8Array(analyser.frequencyBinCount);
+            }
+            requestRedraw();
+        }
+        
+        function requestRedraw() {
+            if (isRendering || !isDrawing) return;
+            isShaderDirty = true;
+            if (!animationFrameId) {
+                animationFrameId = requestAnimationFrame(renderLoop);
+            }
+        }
+        
+        // --- Event Listeners ---
+        function adjustSlider(slider, direction) {
+            const step = parseFloat(slider.step) || 1;
+            const min = parseFloat(slider.min);
+            const max = parseFloat(slider.max);
+            let value = parseFloat(slider.value);
+            
+            value += step * direction;
+            value = Math.max(min, Math.min(max, value));
+            slider.value = value;
+            slider.dispatchEvent(new Event('input'));
+        }
+
+        document.addEventListener('keydown', (event) => {
+            if (event.target.tagName === 'INPUT' && event.target.type === 'number') {
+                return;
+            }
+            switch(event.key) {
+                case 'ArrowUp':
+                    event.preventDefault();
+                    adjustSlider(ampToSaturationSlider, 1);
+                    break;
+                case 'ArrowDown':
+                    event.preventDefault();
+                    adjustSlider(ampToSaturationSlider, -1);
+                    break;
+                case 'ArrowRight':
+                    event.preventDefault();
+                    adjustSlider(ampToBrightnessSlider, 1);
+                    break;
+                case 'ArrowLeft':
+                    event.preventDefault();
+                    adjustSlider(ampToBrightnessSlider, -1);
+                    break;
+                case 'w':
+                case 'W':
+                    event.preventDefault();
+                    adjustSlider(scanSpeedSlider, 1);
+                    break;
+                case 's':
+                case 'S':
+                    event.preventDefault();
+                    adjustSlider(scanSpeedSlider, -1);
+                    break;
+                case 'd':
+                case 'D':
+                     event.preventDefault();
+                    adjustSlider(pixelWidthSlider, 1);
+                    break;
+                case 'a':
+                case 'A':
+                     event.preventDefault();
+                    adjustSlider(pixelWidthSlider, -1);
+                    break;
+                case ' ':
+                    event.preventDefault();
+                    if (mediaElement.paused) {
+                        mediaElement.play();
+                    } else {
+                        mediaElement.pause();
+                    }
+                    break;
+            }
+        });
+
+        const controlsThatRequestRedraw = [
+            depthSlider, hueSlider, brightnessSlider, contrastSlider, invertCheckbox,
+            ampToBrightnessSlider, ampToSaturationSlider, redSaturationSlider,
+            greenSaturationSlider, blueSaturationSlider, frequencyShiftSlider, frequencySqueezeSlider,
+            depthIllusionCheckbox, depthIllusionSlider,
+            threeDCheckbox, mirrorXCheckbox, sphericalCheckbox, radialCheckbox, seamlessAngleSlider
+        ];
+        controlsThatRequestRedraw.forEach(control => {
+            const eventType = control.type === 'checkbox' ? 'change' : 'input';
+            control.addEventListener(eventType, requestRedraw);
+        });
+        
+        scanSpeedMaxInput.addEventListener('change', () => {
+            const newMax = parseInt(scanSpeedMaxInput.value, 10);
+            if (!isNaN(newMax) && newMax > 0) {
+                scanSpeedSlider.max = newMax;
+                if (parseInt(scanSpeedSlider.value, 10) > newMax) {
+                    scanSpeedSlider.value = newMax;
+                }
+            }
+        });
+
+        pixelWidthMaxInput.addEventListener('change', () => {
+            const newMax = parseInt(pixelWidthMaxInput.value, 10);
+            if (!isNaN(newMax) && newMax > 0) {
+                pixelWidthSlider.max = newMax;
+                if (parseInt(pixelWidthSlider.value, 10) > newMax) {
+                    pixelWidthSlider.value = newMax;
+                }
+            }
+        });
+
+        applyResolutionButton.addEventListener('click', applyResolution);
+        document.getElementById('fileInputButton').addEventListener('click', () => mediaFileInput.click());
+        mediaFileInput.addEventListener('change', (event) => { if (event.target.files[0]) prepareAudioFile(event.target.files[0]); });
+        
+        document.getElementById('fullscreenButton').addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                previewContainer.requestFullscreen();
+            } else {
+                document.exitFullscreen();
+            }
+        });
+        document.addEventListener('fullscreenchange', () => {
+            if (document.fullscreenElement) {
+                document.body.classList.add('fullscreen-active');
+            } else {
+                document.body.classList.remove('fullscreen-active');
+            }
+            requestRedraw();
+        });
+
+        document.getElementById('clearButton').addEventListener('click', clearCanvas);
+        movingWindowCheckbox.addEventListener('change', () => { isMovingWindow = movingWindowCheckbox.checked; clearCanvas(); });
+        threeDCheckbox.addEventListener('change', () => { isThreeDMode = threeDCheckbox.checked; requestRedraw(); });
+        
+        function updateDisplayMode() {
+            isSphericalMode = sphericalCheckbox.checked;
+            isRadialMode = radialCheckbox.checked;
+            seamlessAngleControlGroup.style.display = isRadialMode ? 'flex' : 'none';
+            clearCanvas();
+        }
+
+        sphericalCheckbox.addEventListener('change', () => {
+            if (sphericalCheckbox.checked) {
+                radialCheckbox.checked = false;
+            }
+            updateDisplayMode();
+        });
+
+        radialCheckbox.addEventListener('change', (e) => { 
+            if (radialCheckbox.checked) {
+                sphericalCheckbox.checked = false;
+            }
+            updateDisplayMode();
+        });
+        
+        function prepareAudioFile(file) {
+            const wasPlaying = !mediaElement.paused && mediaElement.duration > 0;
+            currentAudioFile = file; 
+            if (!audioContext) setupAudio();
+            if (mediaFileUrl) URL.revokeObjectURL(mediaFileUrl);
+            mediaFileUrl = URL.createObjectURL(file);
+            mediaElement.src = mediaFileUrl;
+            mediaElement.style.display = 'block';
+            instructionsDisplay.innerHTML = "Audio loaded. Use player controls or try Iridescence mode. <br> Keybinds: Arrow Keys (Brightness/Saturation), WASD (Speed/Width), Space (Play/Pause).";
+            renderVideoButton.disabled = false;
+            if(wasPlaying) mediaElement.play().catch(e => console.error("Error auto-playing new audio:", e));
+        }
+
+        function startDrawing() {
+            if (isDrawing) return;
+            if (audioContext && audioContext.state === 'suspended') audioContext.resume();
+            isDrawing = true; 
+            if (!animationFrameId) renderLoop();
+        }
+
+        function stopDrawing() { 
+            if (!isDrawing) return;
+            isDrawing = false; 
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+        }
+
+        function setupAudio() {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 4096;
+            analyser.smoothingTimeConstant = 0.6;
+            frequencyData = new Uint8Array(analyser.frequencyBinCount);
+            prevFrequencyData = new Uint8Array(analyser.frequencyBinCount);
+            highPassFilter = audioContext.createBiquadFilter();
+            highPassFilter.type = 'highpass';
+            lowPassFilter = audioContext.createBiquadFilter();
+            lowPassFilter.type = 'lowpass';
+            masterVolumeNode = audioContext.createGain();
+            audioSource = audioContext.createMediaElementSource(mediaElement);
+            mediaStreamDestination = audioContext.createMediaStreamDestination();
+            
+            audioSource.connect(highPassFilter);
+            highPassFilter.connect(lowPassFilter);
+
+            lowPassFilter.connect(analyser); 
+            lowPassFilter.connect(masterVolumeNode);
+            
+            masterVolumeNode.connect(audioContext.destination);
+            masterVolumeNode.connect(mediaStreamDestination);
+            
+            volumeSlider.dispatchEvent(new Event('input'));
+            highPassFrequencySlider.dispatchEvent(new Event('input'));
+            lowPassFrequencySlider.dispatchEvent(new Event('input'));
+        }
+
+        volumeSlider.addEventListener('input', () => { if (masterVolumeNode) masterVolumeNode.gain.setTargetAtTime(parseFloat(volumeSlider.value), audioContext.currentTime, 0.02); });
+        highPassFrequencySlider.addEventListener('input', () => { if (highPassFilter) highPassFilter.frequency.setTargetAtTime(parseFloat(highPassFrequencySlider.value), audioContext.currentTime, 0.02); });
+        lowPassFrequencySlider.addEventListener('input', () => { if (lowPassFilter) lowPassFilter.frequency.setTargetAtTime(parseFloat(lowPassFrequencySlider.value), audioContext.currentTime, 0.02); });
+        
+        mediaElement.addEventListener('play', startDrawing);
+        mediaElement.addEventListener('pause', stopDrawing);
+        
+        function getFrequencyRange() {
+            const squeezeFactor = parseFloat(frequencySqueezeSlider.value);
+            const freqShiftVal = parseFloat(frequencyShiftSlider.value);
+            const minFreq = MIN_RED_FREQ_BASE;
+            const maxFreq = MAX_BLUE_FREQ_BASE;
+            const originalTotalBandwidth = maxFreq - minFreq;
+
+            const newTotalBandwidth = originalTotalBandwidth * squeezeFactor;
+            
+            return {
+                startFreq: minFreq + freqShiftVal,
+                colorBandwidth: newTotalBandwidth / 3
+            };
+        }
+        
+        // --- OFFLINE VIDEO RENDERING ---
+        function updateRenderStatus(status, progress = '') {
+            renderStatus.textContent = status;
+            renderProgress.textContent = progress;
+        }
+
+        renderVideoButton.addEventListener('click', () => {
+            renderOfflineVideo().catch(error => {
+                console.error("Offline render failed:", error);
+                alert("The offline render encountered a critical error. Check the console for details.");
+                isRendering = false;
+                document.querySelector('#app-container').classList.remove('rendering-active');
+                renderOverlay.style.display = 'none';
+                if (!mediaElement.paused) {
+                   startDrawing();
+                }
+            });
+        });
+        
+        selectRenderFolderButton.addEventListener('click', async () => {
+            if (!window.showDirectoryPicker) {
+                alert("This feature is only available in modern Chrome or Edge browsers. Rendering will fall back to individual downloads.");
+                return;
+            }
+            try {
+                renderDirectoryHandle = await window.showDirectoryPicker();
+                selectRenderFolderButton.textContent = \`Folder Selected\`;
+                selectRenderFolderButton.style.borderColor = '#44ff88';
+                selectRenderFolderButton.style.color = '#44ff88';
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    console.error("Error selecting folder:", err);
+                } else {
+                    console.warn("User cancelled folder selection.");
+                }
+                selectRenderFolderButton.textContent = 'Select Folder';
+                selectRenderFolderButton.style.borderColor = '#00aaff';
+                selectRenderFolderButton.style.color = '#00aaff';
+                renderDirectoryHandle = null;
+            }
+        });
+
+        async function saveFile(directoryHandle, blob, filename) {
+            if (directoryHandle) {
+                const fileHandle = await directoryHandle.getFileHandle(filename, { create: true });
+                const writable = await fileHandle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+            } else {
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.href = url;
+                link.download = filename;
+                link.click();
+                setTimeout(() => { 
+                    URL.revokeObjectURL(url);
+                }, 1000);
+            }
+        }
+
+        async function renderOfflineVideo() {
+            if (isRendering) return;
+            if (!currentAudioFile) {
+                alert("Please load an audio file first.");
+                return;
+            }
+            
+            const fps = parseInt(prompt("Enter framerate (e.g., 30):", "30"), 10);
+            let duration = parseFloat(prompt("Enter duration in seconds (or 0 for full length):", "0"));
+
+            if (isNaN(fps) || fps <= 0) { alert("Invalid framerate."); return; }
+            if (isNaN(duration) || duration < 0) { alert("Invalid duration."); return; }
+
+            const useFullDuration = duration === 0;
+            if (useFullDuration && (isNaN(mediaElement.duration) || mediaElement.duration === Infinity)) {
+                alert("Audio duration not available. Please wait for audio to load or specify a duration.");
+                return;
+            }
+            duration = useFullDuration ? mediaElement.duration : duration;
+
+            if (renderDirectoryHandle) {
+                try {
+                    if (await renderDirectoryHandle.queryPermission({ mode: 'readwrite' }) !== 'granted') {
+                        if (await renderDirectoryHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+                             alert("Permission to write to the selected folder was denied. Cannot proceed.");
+                             return;
+                        }
+                    }
+                } catch (err) {
+                    alert("Could not get permission for the selected folder. Please try selecting it again.");
+                    return;
+                }
+            } else {
+                if (window.showDirectoryPicker) {
+                    alert("No render folder selected. Files will be downloaded individually. For a better experience, click 'Select Folder' first.");
+                } else {
+                    alert("Your browser does not support saving to a folder. Files will be downloaded individually.");
+                }
+            }
+            
+            isRendering = true;
+            stopDrawing();
+            document.querySelector('#app-container').classList.add('rendering-active');
+            renderOverlay.style.display = 'flex';
+            const wasPlaying = !mediaElement.paused;
+            const originalTime = mediaElement.currentTime;
+            mediaElement.pause();
+            
+            updateRenderStatus("Processing audio...");
+            const audioBlob = await renderOfflineAudio(duration);
+            await saveFile(renderDirectoryHandle, audioBlob, 'audio.wav');
+            
+            updateRenderStatus("Decoding audio for analysis...");
+            const masterAudioBuffer = await audioContext.decodeAudioData(await currentAudioFile.arrayBuffer());
+
+            const totalFrames = Math.floor(duration * fps);
+            clearCanvas();
+            
+            for (let i = 0; i < totalFrames; i++) {
+                const currentTime = i / fps;
+                const progressPercent = ((i + 1) / totalFrames * 100).toFixed(1);
+                updateRenderStatus(\`Rendering Frame \${i + 1} / \${totalFrames} (\${progressPercent}%)\`);
+
+                await new Promise(resolve => setTimeout(resolve, 0));
+
+                const offlineAnalysisContext = new OfflineAudioContext(1, analyser.fftSize, audioContext.sampleRate);
+                const offlineSource = offlineAnalysisContext.createBufferSource();
+                offlineSource.buffer = masterAudioBuffer;
+                const offlineAnalyser = offlineAnalysisContext.createAnalyser();
+                offlineAnalyser.fftSize = analyser.fftSize;
+                offlineAnalyser.smoothingTimeConstant = analyser.smoothingTimeConstant;
+                const offlineHighPass = offlineAnalysisContext.createBiquadFilter();
+                offlineHighPass.type = 'highpass';
+                offlineHighPass.frequency.value = highPassFrequencySlider.value;
+                const offlineLowPass = offlineAnalysisContext.createBiquadFilter();
+                offlineLowPass.type = 'lowpass';
+                offlineLowPass.frequency.value = lowPassFrequencySlider.value;
+                
+                offlineSource.connect(offlineHighPass);
+                offlineHighPass.connect(offlineLowPass);
+                offlineLowPass.connect(offlineAnalyser);
+                
+                offlineSource.start(0, currentTime);
+                await offlineAnalysisContext.startRendering();
+                offlineAnalyser.getByteFrequencyData(frequencyData);
+
+                drawNextFrame();
+                
+                if (prevFrequencyData) {
+                    prevFrequencyData.set(frequencyData);
+                }
+                
+                const finalFrameCanvas = document.createElement('canvas');
+                finalFrameCanvas.width = outputCanvas.width;
+                finalFrameCanvas.height = outputCanvas.height;
+                const finalFrameCtx = finalFrameCanvas.getContext('2d');
+                finalFrameCtx.fillStyle = '#000';
+                finalFrameCtx.fillRect(0, 0, finalFrameCanvas.width, finalFrameCanvas.height);
+                
+                if (isShaderDirty) {
+                    if (threeDCheckbox.checked || depthIllusionCheckbox.checked) {
+                        updateSmoothedDepthMap();
+                    }
+                }
+
+                let sourceForEffects = outputCanvas;
+                if (threeDCheckbox.checked) {
+                    renderTopographicView(); 
+                    sourceForEffects = finalImageCanvas;
+                }
+                
+                let sourceForFinalProcessing;
+                if (depthIllusionCheckbox.checked) {
+                    drawParallaxLayers(illusionCtx, illusionCanvas.width, illusionCanvas.height, sourceForEffects, smoothedDepthCanvas);
+                    sourceForFinalProcessing = illusionCanvas;
+                } else {
+                    sourceForFinalProcessing = sourceForEffects;
+                }
+                
+                preMirrorCtx.clearRect(0, 0, preMirrorCanvas.width, preMirrorCanvas.height);
+                if (!threeDCheckbox.checked) {
+                    const ampBrightness = ampToBrightnessSlider.value;
+                    const ampSaturation = ampToSaturationSlider.value;
+                    preMirrorCtx.filter = \`brightness(\${ampBrightness}) saturate(\${ampSaturation})\`;
+                }
+                preMirrorCtx.drawImage(sourceForFinalProcessing, 0, 0, preMirrorCanvas.width, preMirrorCanvas.height);
+                preMirrorCtx.filter = 'none';
+
+                renderFinalView(finalFrameCtx, finalFrameCanvas.width, finalFrameCanvas.height, preMirrorCanvas, false);
+                
+                const blob = await new Promise(resolve => finalFrameCanvas.toBlob(resolve, 'image/png'));
+                const frameNumber = i.toString().padStart(4, '0');
+                await saveFile(renderDirectoryHandle, blob, \`frame_\${frameNumber}.png\`);
+            }
+
+            // --- CLEANUP ---
+            updateRenderStatus("Render Complete!");
+            isRendering = false;
+            document.querySelector('#app-container').classList.remove('rendering-active');
+            renderOverlay.style.display = 'none';
+            mediaElement.currentTime = originalTime;
+            clearCanvas();
+            if (wasPlaying) {
+                startDrawing();
+            } else {
+                requestRedraw();
+            }
+        }
+
+        async function renderOfflineAudio(duration) {
+            const offlineCtx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(
+                2, 
+                audioContext.sampleRate * duration, 
+                audioContext.sampleRate
+            );
+            
+            const arrayBuffer = await currentAudioFile.arrayBuffer();
+            const audioBuffer = await offlineCtx.decodeAudioData(arrayBuffer);
+
+            const sourceNode = offlineCtx.createBufferSource();
+            sourceNode.buffer = audioBuffer;
+
+            const offlineHighPass = offlineCtx.createBiquadFilter();
+            offlineHighPass.type = 'highpass';
+            offlineHighPass.frequency.value = highPassFrequencySlider.value;
+            
+            const offlineLowPass = offlineCtx.createBiquadFilter();
+            offlineLowPass.type = 'lowpass';
+            offlineLowPass.frequency.value = lowPassFrequencySlider.value;
+            
+            const offlineVolume = offlineCtx.createGain();
+            offlineVolume.gain.value = volumeSlider.value;
+
+            sourceNode.connect(offlineHighPass);
+            offlineHighPass.connect(offlineLowPass);
+            offlineLowPass.connect(offlineVolume);
+            offlineVolume.connect(offlineCtx.destination);
+            
+            sourceNode.start(0);
+            
+            const renderedBuffer = await offlineCtx.startRendering();
+            return bufferToWavBlob(renderedBuffer);
+        }
+
+        function bufferToWavBlob(buffer) {
+            function interleave(inputL, inputR) {
+                let length = inputL.length + inputR.length;
+                let result = new Float32Array(length);
+                let index = 0, inputIndex = 0;
+                while (index < length) {
+                    result[index++] = inputL[inputIndex];
+                    result[index++] = inputR[inputIndex];
+                    inputIndex++;
+                }
+                return result;
+            }
+            function floatTo16BitPCM(output, offset, input) {
+                for (let i = 0; i < input.length; i++, offset += 2) {
+                    let s = Math.max(-1, Math.min(1, input[i]));
+                    output.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+                }
+            }
+            function writeString(view, offset, string) {
+                for (let i = 0; i < string.length; i++) {
+                    view.setUint8(offset + i, string.charCodeAt(i));
+                }
+            }
+            const channels = [];
+            for(let i = 0; i < buffer.numberOfChannels; i++) {
+                channels.push(buffer.getChannelData(i));
+            }
+            const interleaved = channels.length > 1 ? interleave(channels[0], channels[1]) : channels[0];
+            const dataView = new DataView(new ArrayBuffer(44 + interleaved.length * 2));
+            const numChannels = buffer.numberOfChannels;
+            const sampleRate = buffer.sampleRate;
+            
+            writeString(dataView, 0, 'RIFF');
+            dataView.setUint32(4, 36 + interleaved.length * 2, true);
+            writeString(dataView, 8, 'WAVE');
+            writeString(dataView, 12, 'fmt ');
+            dataView.setUint32(16, 16, true);
+            dataView.setUint16(20, 1, true);
+            dataView.setUint16(22, numChannels, true);
+            dataView.setUint32(24, sampleRate, true);
+            dataView.setUint32(28, sampleRate * numChannels * 2, true);
+            dataView.setUint16(32, numChannels * 2, true);
+            dataView.setUint16(34, 16, true);
+            writeString(dataView, 36, 'data');
+            dataView.setUint32(40, interleaved.length * 2, true);
+            floatTo16BitPCM(dataView, 44, interleaved);
+            
+            return new Blob([dataView], { type: 'audio/wav' });
+        }
+
+
+        // --- Initial Setup ---
+        document.addEventListener('DOMContentLoaded', () => {
+            applyResolution();
+        });
+        `;
+        
+        const scriptTag = document.createElement('script');
+        scriptTag.innerHTML = `(function() { ${fullScript} })();`;
+        document.body.appendChild(scriptTag);
+    </script>
+</body>
+</html>
